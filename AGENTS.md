@@ -18,21 +18,15 @@ in the browser. On top of that there is now an optional accounts layer:
   moderation, appear in a public gallery (1–5 star ratings) and in the
   generator's design picker.
 
-> **History:** the app was originally zero-persistence (no DB, no accounts).
-> That was intentionally reversed to add the features above; ActiveRecord,
-> ActiveStorage, ActiveJob, and ActionMailer are re-enabled in
-> `config/application.rb`. The "What was removed" list further down predates
-> this and is no longer accurate for the data layer.
-
 ---
 
 ## Stack
 
 | Concern | Choice |
 |---|---|
-| Language | Ruby 4.0.0 (`.ruby-version`) |
-| Framework | Rails 8.0 |
-| Frontend | Importmap + Stimulus + Turbo + Tailwind v2 (no Node/Webpack) |
+| Language | Ruby 4.0.10 (`.ruby-version`) |
+| Framework | Rails 8.1 (`load_defaults 8.0`) |
+| Frontend | Importmap + Stimulus + Turbo + Tailwind v3 via `tailwindcss-rails` 2.7 (no Node/Webpack) |
 | Assets | Propshaft (not Sprockets) |
 | Server | Puma + Thruster (static asset serving/compression in prod) |
 | Deployment | Kamal 2, Docker, private registry `escalante.tailabd61f.ts.net:5555` (`moab/noshi`, Tailscale-only, HTTP) |
@@ -106,18 +100,18 @@ GET  /about      → noshis#about
 GET  /up         → rails/health#show
 ```
 
-All routes are scoped under `(/:locale)` supporting `ja` (default) and `en`.
+Page routes are scoped under `(/:locale)`, supporting `ja` (default) and `en`. Auth, the Stripe webhook, the JSON API (`/api/v1`), `/uchujin` and `/up` are outside that scope.
 
 ---
 
 ## Frontend architecture
 
-The entire noshi preview is rendered in the browser via **`app/javascript/controllers/noshi_controller.js`** (Stimulus). Key libraries loaded via importmap:
+The noshi preview is rendered entirely in the browser. **`app/javascript/noshi_preview.js`** builds and updates the preview; **`app/javascript/controllers/noshi_controller.js`** (Stimulus) handles JPEG download, saving and panel toggling. Key libraries loaded via importmap:
 
 - `html-to-image` — converts the DOM preview to a downloadable JPEG
 - `@hotwired/turbo` and `@hotwired/stimulus`
 
-The `noshi_preview.js` handles live canvas rendering as the user types. The form at `app/views/noshis/_form.html.erb` drives all input.
+The preview is DOM-based (no canvas) and updates as the user types. The form at `app/views/noshis/_form.html.erb` drives all input.
 
 **Bootstrap gotcha (do not reintroduce):** `app/javascript/application.js` must NOT
 bootstrap the preview from a `turbo:load` listener alone. Because the app loads
@@ -184,9 +178,9 @@ bin/rails test:smoke      # Browser JS smoke test (preview, buttons, download)
 bin/rails prebuild        # Both of the above — the pre-deploy gate
 ```
 
-Ruby tests live in `test/controllers/noshis_controller_test.rb` and
-`test/models/noshi_test.rb`. They only assert on server-rendered HTML and **never
-execute JavaScript**, so they cannot catch "the JS doesn't run" regressions.
+Ruby tests live in `test/controllers/`, `test/models/` and `test/integration/`.
+They **never execute JavaScript**, so they cannot catch "the JS doesn't run"
+regressions.
 
 Because the entire noshi UI (live preview, design/format switching, text
 positioning, and the JPEG download) is client-side, there is a browser smoke
@@ -214,21 +208,6 @@ deploy machine rather than inside the build. Bypass with
 
 ---
 
-## What was removed (vs original Render-era app)
-
-- ActiveRecord, ActiveStorage, ActionMailer, ActionCable, ActiveJob
-- Devise (users, auth)
-- Redis, Sidekiq
-- PostgreSQL / SQLite
-- Sprockets → replaced by Propshaft
-- `config/credentials.yml.enc` → replaced by `SECRET_KEY_BASE` env var
-- Render deployment files (`render.yaml`, `render-db.yaml`, `render-sidekiq.yaml`)
-- `Procfile` / `Procfile_old` (Kamal manages the process)
-
-Removed files are archived in `controllers_removed/`, `models_removed/`, `views_removed/`, `db_removed/` for reference only — they are not loaded by Rails.
-
----
-
 ## Common tasks
 
 | Task | Command |
@@ -237,7 +216,7 @@ Removed files are archived in `controllers_removed/`, `models_removed/`, `views_
 | Deploy to production | `kamal deploy` |
 | Rails console on server | `kamal console` |
 | Tail production logs | `kamal logs` |
-| SSH to server | `kamal shell` |
+| Shell in the app container | `kamal shell` |
 | Run tests | `bin/rails test` |
-| Add a new noshi type | Add to the noshi `ntype` list in `_form.html.erb` and handle in `noshi_controller.js` |
+| Add a built-in noshi design (`ntype`) | Add `noshiN.jpg` and `thumbs/noshiN-thumb.jpg` under `app/assets/images/noshi/`; update the counts in `app/models/noshi_catalog.rb` and the hardcoded `21` / `14` in `_form.html.erb` (designs 1–14 are landscape, the rest portrait) |
 | Add a new locale string | Edit `config/locales/ja.yml` and `en.yml` |
