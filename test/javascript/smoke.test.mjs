@@ -146,6 +146,26 @@ async function run() {
       await page.context().close();
     }
 
+    // --- Security: text from a deep link is shown as text, never as markup --
+    {
+      const page = await newPage(browser);
+      const markup = `<img src=x onerror="document['title']='INJECTED'">`;
+      const path = [1, "<b>name</b>", markup].map(encodeURIComponent).join("/");
+      await page.goto(`${BASE_URL}/noshis/new/${path}`, { waitUntil: "load", timeout: 30000 });
+      await page.waitForSelector(".preview_paper", { timeout: 10000 });
+      await page.waitForTimeout(300);
+      // Typing takes the other render path (patching existing nodes).
+      await page.fill(".name_input >> nth=0", markup);
+      await page.waitForTimeout(300);
+      check("deep-link markup never executes", (await page.title()) !== "INJECTED");
+      check(
+        "deep-link markup is shown literally",
+        (await page.locator(".preview_paper img, .preview_paper b").count()) === 0 &&
+          ((await page.textContent(".preview_omotegaki_span")) || "").trim() === markup
+      );
+      await page.context().close();
+    }
+
     // --- 4. Download button produces a downloadable image ----------------
     {
       const page = await newPage(browser);

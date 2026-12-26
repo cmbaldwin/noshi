@@ -1,5 +1,13 @@
 "use strict";
 
+// The preview is built as an HTML string, and its text can come from a deep
+// link (/noshis/new/:ntype/:names/:omotegaki), so it must be escaped.
+const escapeHTML = (text) =>
+  String(text).replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])
+  );
+
 export default class NoshiPreview {
   _noshi_form = document.querySelector(".noshi_form");
   _user_id = document.querySelector("#user_id")?.value;
@@ -381,7 +389,7 @@ export default class NoshiPreview {
                     text-orientation: upright;">
           <span class="preview_omotegaki_span cursor-ns-resize select-none takao-pmincho" 
                 style="z-index: 10">
-                  ${this._ometegaki}
+                  ${escapeHTML(this._ometegaki)}
           </span>
         </div>
         <div class="container-flex w-full names_container"
@@ -412,7 +420,7 @@ export default class NoshiPreview {
       .map((name, _i) => {
         return `
         <div class="preview_name col-2 px-0 takao-pmincho" style="font-size: ${this._getPreviewFontSize()}px; font-family: serif; writing-mode: vertical-rl; text-orientation: upright; display:flex; align-items:center; line-height: 1.1em;">
-          ${name}
+          ${escapeHTML(name)}
         </div>
       `;
       })
