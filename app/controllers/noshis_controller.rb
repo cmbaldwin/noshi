@@ -1,21 +1,18 @@
 class NoshisController < ApplicationController
   def index
-    @noshi = Noshi.new
     @community_backgrounds = approved_backgrounds
-    # "Open in editor" from a saved noshi: settings are applied client-side.
+    # "Open in editor" from a saved noshi.
     if user_signed_in? && params[:saved]
       @saved_noshi = current_user.saved_noshis.find_by(id: params[:saved])
       @missing_background = saved_noshi_missing_background?(@saved_noshi)
     end
+    @noshi = Noshi.from(@saved_noshi&.settings)
   end
 
   def new
-    @noshi = if new_noshi_params.empty?
-               Noshi.new
-             else
-               Noshi.new(new_noshi_params)
-             end
+    @noshi = Noshi.from(new_noshi_params)
     @community_backgrounds = approved_backgrounds
+    render :index
   end
 
   def create
@@ -43,8 +40,8 @@ class NoshisController < ApplicationController
   end
 
   def new_noshi_params
-    params[:names] = params[:names].split(/[, ]+/).flatten if params[:names].present?
-    params[:ntype] = params[:ntype].to_i if params[:ntype].present?
-    params.slice(:ntype, :omotegaki, :names).permit!
+    link = params.permit(:ntype, :omotegaki, :names).to_h
+    link["names"] = link["names"].split(/[,、\s]+/) if link["names"]
+    link.compact_blank
   end
 end

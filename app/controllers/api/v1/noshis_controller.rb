@@ -23,7 +23,7 @@ module Api
           editor_url: editor_url(ntype, names, omotegaki),
           instructions: "Open editor_url in a browser to preview, fine-tune, and download " \
                         "the print-ready JPEG. Rendering happens client-side; no account is required.",
-          download: "In the editor, press 作成 / Create to download the JPEG."
+          download: "In the editor, press ダウンロード / Download to download the JPEG."
         }
       end
 

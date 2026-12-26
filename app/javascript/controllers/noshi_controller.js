@@ -1,229 +1,367 @@
 import { Controller } from "@hotwired/stimulus";
+import { PAPERS, isPortrait, layout, loadFonts, loadImage, render, toJPEG } from "noshi_canvas";
 
-import * as htmlToImage from "html-to-image";
+// Which cords suit an occasion, by the occasion's usual cord. A plain red band
+// or blank paper is fine for anything but condolences.
+const SUITABLE = {
+  bow: ["bow", "line", "blank"],
+  cut: ["cut", "line", "blank"],
+  condolence: ["condolence", "blank"],
+};
 
+// The generator. The form holds all the state; every change redraws the canvas.
 export default class extends Controller {
-  static targets = [];
+  static targets = [
+    "stage", "paperOption", "sheet", "canvas", "handle", "omotegaki", "nameRow", "name", "addName",
+    "design", "omotegakiSize", "fontSize", "omotegakiY", "namesY", "paperInfo",
+    "knotHint", "mismatch", "mismatchText", "preprinted", "status", "action", "occasion",
+  ];
+  static values = {
+    kinds: Object, // occasion => usual cord
+    messages: Object,
+    designChosen: Boolean, // the user picked a design, so don't change it for them
+    imageStorage: Boolean,
+    saveUrl: String,
+  };
 
-  collapseToggle(e) {
-    e.preventDefault();
-    if (!e.target.dataset.target) return false;
-
-    document
-      .querySelector(`#${e.target.dataset.target}`)
-      .classList.toggle("hidden");
+  connect() {
+    this.resizeObserver = new ResizeObserver(() => this.draw());
+    this.resizeObserver.observe(this.stageTarget);
+    this.refresh();
   }
 
-  createImage(e) {
-    e.preventDefault();
-    this.appendSpinner();
-    this.toggleModal();
-    this.previewToImage();
+  disconnect() {
+    this.resizeObserver.disconnect();
   }
 
-  // Persist the current design. Free users save settings only; paid (image
-  // storage) users also send the rendered JPEG, which the server attaches.
-  async saveNoshi(e) {
-    e.preventDefault();
-    const button = e.currentTarget;
-    const url = button.dataset.savedUrl;
-    if (!url) return;
+  // --- Form events ---------------------------------------------------------
 
-    const original = button.textContent;
-    button.disabled = true;
+  refresh() {
+    this.showDesignsForPaper();
+    this.checkOccasion();
+    this.showNameRows();
+    this.draw();
+  }
 
-    const payload = { settings: this.gatherSettings() };
-    if (this.element.dataset.imageStorage === "true") {
-      const dataUrl = await this.renderJpegDataUrl();
-      if (dataUrl) payload.rendered_image = dataUrl;
-    }
+  pickOccasion(event) {
+    const value = event.currentTarget.dataset.occasion ?? event.currentTarget.value;
+    if (!value) return;
+    this.omotegakiTarget.value = value;
+    this.refresh();
+  }
 
-    try {
-      const response = await fetch(url, {
+  pickDesign() {
+    this.designChosenValue = true;
+    this.refresh();
+  }
+
+  switchDesign() {
+    this.selectKind(this.kindsValue[this.omotegakiTarget.value.trim()]);
+    this.refresh();
+  }
+
+  addName() {
+    const next = this.nameRowTargets.find((row) => row.hidden);
+    if (!next) return;
+    next.hidden = false;
+    next.querySelector("input").focus();
+    this.addNameTarget.hidden = !this.nameRowTargets.some((row) => row.hidden);
+  }
+
+  move(event) {
+    delete event.currentTarget.dataset.auto;
+    this.draw();
+  }
+
+  resetPositions() {
+    this.omotegakiYTarget.dataset.auto = "true";
+    this.namesYTarget.dataset.auto = "true";
+    this.draw();
+  }
+
+  ignoreSubmit(event) {
+    event.preventDefault();
+  }
+
+  // --- State ---------------------------------------------------------------
+
+  get paperSize() {
+    return this.paperOptionTargets.find((radio) => radio.checked).value;
+  }
+
+  get design() {
+    return this.designTargets.find((radio) => radio.checked);
+  }
+
+  get state() {
+    const position = (input) => (input.dataset.auto ? null : Number(input.value));
+    return {
+      paperSize: this.paperSize,
+      omotegaki: this.omotegakiTarget.value,
+      names: this.nameTargets.map((input) => input.value),
+      omotegakiSize: Number(this.omotegakiSizeTarget.value),
+      fontSize: Number(this.fontSizeTarget.value),
+      omotegakiY: position(this.omotegakiYTarget),
+      namesY: position(this.namesYTarget),
+      preprinted: this.design.dataset.preprinted === "true",
+    };
+  }
+
+  // What we store for a saved noshi; Noshi.from reads it back.
+  get settings() {
+    const state = this.state;
+    const settings = {
+      paper_size: state.paperSize,
+      ntype: this.design.value,
+      omotegaki: state.omotegaki,
+      omotegaki_size: state.omotegakiSize,
+      font_size: state.fontSize,
+      names: state.names,
+      omotegaki_y: state.omotegakiY,
+      names_y: state.namesY,
+    };
+    // Community designs are identified by id; their position in the list changes.
+    if (this.design.dataset.backgroundId) settings.background_id = this.design.dataset.backgroundId;
+    return settings;
+  }
+
+  // --- Designs and occasions -----------------------------------------------
+
+  get availableDesigns() {
+    return this.designTargets.filter((radio) => !radio.disabled);
+  }
+
+  showDesignsForPaper() {
+    const orientation = isPortrait(this.paperSize) ? "portrait" : "landscape";
+    const kind = this.design?.dataset.kind;
+    this.designTargets.forEach((radio) => {
+      const suits = radio.dataset.orientation === orientation;
+      radio.disabled = !suits;
+      radio.closest("label").hidden = !suits;
+    });
+    if (!this.design || this.design.disabled) this.selectKind(kind);
+  }
+
+  selectKind(kind) {
+    const designs = this.availableDesigns;
+    (designs.find((radio) => radio.dataset.kind === kind) ?? designs[0]).checked = true;
+  }
+
+  // Keep the cord appropriate: follow the occasion until the user picks a design
+  // themselves, then only point out a mismatch.
+  checkOccasion() {
+    const occasion = this.omotegakiTarget.value.trim();
+    const wanted = this.kindsValue[occasion];
+    const mismatched = () => {
+      const kind = this.design.dataset.kind; // community designs have none
+      return Boolean(wanted && kind && !SUITABLE[wanted].includes(kind));
+    };
+    if (mismatched() && !this.designChosenValue) this.selectKind(wanted);
+
+    this.mismatchTarget.hidden = !mismatched();
+    if (wanted) this.mismatchTextTarget.textContent = this.messagesValue[`suggest_${wanted}`];
+    this.knotHintTarget.textContent = this.design.dataset.hint ?? "";
+    this.preprintedTarget.hidden = this.design.dataset.preprinted !== "true";
+    this.occasionTargets.forEach((chip) =>
+      chip.setAttribute("aria-pressed", chip.dataset.occasion === occasion)
+    );
+  }
+
+  showNameRows() {
+    this.nameRowTargets.forEach((row, i) => {
+      if (i > 0 && row.querySelector("input").value) row.hidden = false;
+    });
+    this.addNameTarget.hidden = !this.nameRowTargets.some((row) => row.hidden);
+  }
+
+  // --- Drawing -------------------------------------------------------------
+
+  async draw() {
+    const ticket = (this.ticket = (this.ticket ?? 0) + 1);
+    const url = this.design.dataset.url;
+    const { omotegaki, names } = this.state;
+    const [image] = await Promise.all([
+      loadImage(url).catch(() => null),
+      loadFonts(omotegaki, ...names),
+    ]);
+    // A newer change is already being drawn, or we left the page.
+    if (ticket !== this.ticket || !this.element.isConnected) return;
+    this.setStatus(image ? "" : this.messagesValue.image_failed, !image);
+
+    const state = this.state;
+    const paper = PAPERS[state.paperSize];
+    const scale = Math.min(
+      this.stageTarget.clientWidth / paper.width,
+      this.stageTarget.clientHeight / paper.height
+    );
+    if (scale <= 0) return;
+
+    this.sheetTarget.style.width = `${Math.floor(paper.width * scale)}px`;
+    this.sheetTarget.style.aspectRatio = `${paper.width} / ${paper.height}`;
+    const placed = render(
+      this.canvasTarget, state, image,
+      Math.floor(paper.width * scale) * Math.min(window.devicePixelRatio || 1, 3)
+    );
+    this.placeHandles(placed);
+    this.paperInfoTarget.textContent =
+      `${state.paperSize} · ${paper.mm.join(" × ")} mm · ${paper.width} × ${paper.height} px`;
+    this.canvasTarget.setAttribute(
+      "aria-label",
+      [this.messagesValue.preview, state.omotegaki, ...state.names].filter(Boolean).join(" ")
+    );
+    this.canvasTarget.dataset.drawn = ticket;
+  }
+
+  // Invisible buttons over the text make it draggable and keyboard-movable.
+  placeHandles(placed) {
+    this.handleTargets.forEach((handle) => {
+      const block = placed[handle.dataset.block];
+      handle.hidden = !block;
+      if (!block) return;
+      const halfWidth = (block.lines.length * block.spacing) / 2 + block.fontSize * 0.15;
+      const left = placed.columns[0] - halfWidth;
+      const right = placed.columns.at(-1) + halfWidth;
+      handle.style.left = `${(left / placed.width) * 100}%`;
+      handle.style.width = `${((right - left) / placed.width) * 100}%`;
+      handle.style.top = `${(block.y / placed.height) * 100}%`;
+      handle.style.height = `${(block.height / placed.height) * 100}%`;
+
+      // Keep the slider on the automatic position until it is moved.
+      const slider = this.sliderFor(handle);
+      if (slider.dataset.auto) slider.value = Math.round((block.y / placed.height) * 1000);
+    });
+  }
+
+  sliderFor(handle) {
+    return handle.dataset.block === "names" ? this.namesYTarget : this.omotegakiYTarget;
+  }
+
+  startDrag(event) {
+    event.preventDefault();
+    const handle = event.currentTarget;
+    const slider = this.sliderFor(handle);
+    const startY = event.clientY;
+    const start = Number(slider.value);
+    const height = this.canvasTarget.clientHeight;
+    handle.focus({ preventScroll: true });
+    handle.setPointerCapture(event.pointerId);
+
+    const drag = (e) => this.moveTo(slider, start + ((e.clientY - startY) / height) * 1000);
+    const stop = () => {
+      handle.removeEventListener("pointermove", drag);
+      handle.removeEventListener("pointerup", stop);
+      handle.removeEventListener("pointercancel", stop);
+    };
+    handle.addEventListener("pointermove", drag);
+    handle.addEventListener("pointerup", stop);
+    handle.addEventListener("pointercancel", stop);
+  }
+
+  nudge(event) {
+    const step = { ArrowUp: -5, ArrowDown: 5 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const slider = this.sliderFor(event.currentTarget);
+    this.moveTo(slider, Number(slider.value) + step);
+  }
+
+  moveTo(slider, value) {
+    // Stop at the paper's edge, so the slider never runs ahead of the text.
+    const placed = layout(this.state);
+    const block = slider === this.namesYTarget ? placed.names : placed.omotegaki;
+    const lowest = 1000 - ((block?.height ?? 0) / placed.height) * 1000;
+    delete slider.dataset.auto;
+    slider.value = Math.round(Math.min(Math.max(value, 0), lowest));
+    this.draw();
+  }
+
+  // --- Output --------------------------------------------------------------
+
+  download() {
+    return this.perform(async () => {
+      const url = URL.createObjectURL(await this.jpeg());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = this.filename;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      return this.messagesValue.downloaded;
+    });
+  }
+
+  print() {
+    return this.perform(async () => {
+      const url = URL.createObjectURL(await this.jpeg());
+      const [width, height] = PAPERS[this.paperSize].mm;
+      const sheet = document.createElement("div");
+      sheet.className = "print-sheet";
+      const style = document.createElement("style");
+      style.textContent = `@page { size: ${width}mm ${height}mm; margin: 0 }`;
+      const image = new Image();
+      image.alt = "";
+      image.src = url;
+      sheet.append(style, image);
+      await image.decode();
+      document.querySelectorAll(".print-sheet").forEach((old) => old.remove());
+      document.body.append(sheet);
+      window.print();
+      return "";
+    });
+  }
+
+  save() {
+    return this.perform(async () => {
+      const payload = { settings: this.settings };
+      // Storing the finished image is part of the paid plan.
+      if (this.imageStorageValue) payload.rendered_image = await this.dataUrl(await this.jpeg());
+      const response = await fetch(this.saveUrlValue, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
-          "X-CSRF-Token": this.csrfToken(),
+          "X-CSRF-Token": document.querySelector('meta[name="csrf-token"]')?.content ?? "",
         },
         body: JSON.stringify(payload),
       });
-      const data = await response.json().catch(() => ({}));
-      if (response.ok && data.redirect) {
-        window.location.href = data.redirect;
-      } else {
-        button.disabled = false;
-        button.textContent = original;
-        console.error("Save failed", data.errors || response.status);
-      }
-    } catch (error) {
-      button.disabled = false;
-      button.textContent = original;
-      console.error("Save failed", error);
-    }
+      if (!response.ok) throw new Error(`Save failed: ${response.status}`);
+      window.location.href = (await response.json()).redirect;
+      return "";
+    });
   }
 
-  gatherSettings() {
-    const form = document.querySelector("#new_noshi");
-    const settings = {
-      paper_size: form?.querySelector('input[name="noshi[paper_size]"]:checked')?.value,
-      ntype: document.querySelector("#noshi_ntype")?.value,
-      omotegaki: document.querySelector("#noshi_omotegaki")?.value,
-      omotegaki_size: document.querySelector(".omotegaki_size_select")?.value,
-      font_size: document.querySelector(".font_size")?.value,
-      names: Array.from(document.querySelectorAll(".name_input")).map((i) => i.value),
-    };
-    // For community uploads, also record the background's stable id. The ntype
-    // index is positional (and reorders as the gallery changes), so background_id
-    // is what lets us reselect it — and detect when it's been deleted.
-    const active = document.querySelector("#noshi_design_list .noshi.bg-sky-500");
-    if (active?.dataset.backgroundId) settings.background_id = active.dataset.backgroundId;
-    return settings;
+  jpeg() {
+    return toJPEG(this.state, this.design.dataset.url);
   }
 
-  // Render the live preview to a JPEG data URL (same pipeline as the download).
-  async renderJpegDataUrl() {
-    const preview = document.querySelector(".preview_paper");
-    if (!preview) return null;
-    this.togglePreviewClasses(preview);
-    this.absolutePositionText(preview);
-    const formData = new FormData(document.querySelector("#new_noshi"));
+  dataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  get filename() {
+    const occasion = this.omotegakiTarget.value.trim().replace(/[\\/:*?"<>|\s]+/g, "_");
+    return `${["noshi", occasion, this.paperSize].filter(Boolean).join("-")}.jpg`;
+  }
+
+  async perform(task) {
+    this.actionTargets.forEach((button) => (button.disabled = true));
+    this.setStatus(this.messagesValue.working);
     try {
-      return await window.htmlToImage.toJpeg(preview, this.option(formData));
+      this.setStatus(await task());
     } catch (error) {
-      console.error("Render failed", error);
-      return null;
+      console.error(error);
+      this.setStatus(this.messagesValue.failed, true);
     } finally {
-      this.togglePreviewClasses(preview);
+      this.actionTargets.forEach((button) => (button.disabled = false));
     }
   }
 
-  csrfToken() {
-    return document.querySelector('meta[name="csrf-token"]')?.content || "";
-  }
-
-  appendSpinner() {
-    const preview = document.querySelector("#noshi_download_preview");
-    const spinner = document.createElement("div");
-    spinner.innerHTML = `
-          <div role="status" class="flex align-middle place-content-center justify-center justify-items-center p-4 m-4">
-          <svg aria-hidden="true" class="w-8 h-8 mr-2 text-gray-200 animate-spin dark:text-gray-600 fill-blue-600" viewBox="0 0 100 101" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <path d="M100 50.5908C100 78.2051 77.6142 100.591 50 100.591C22.3858 100.591 0 78.2051 0 50.5908C0 22.9766 22.3858 0.59082 50 0.59082C77.6142 0.59082 100 22.9766 100 50.5908ZM9.08144 50.5908C9.08144 73.1895 27.4013 91.5094 50 91.5094C72.5987 91.5094 90.9186 73.1895 90.9186 50.5908C90.9186 27.9921 72.5987 9.67226 50 9.67226C27.4013 9.67226 9.08144 27.9921 9.08144 50.5908Z" fill="currentColor"/>
-              <path d="M93.9676 39.0409C96.393 38.4038 97.8624 35.9116 97.0079 33.5539C95.2932 28.8227 92.871 24.3692 89.8167 20.348C85.8452 15.1192 80.8826 10.7238 75.2124 7.41289C69.5422 4.10194 63.2754 1.94025 56.7698 1.05124C51.7666 0.367541 46.6976 0.446843 41.7345 1.27873C39.2613 1.69328 37.813 4.19778 38.4501 6.62326C39.0873 9.04874 41.5694 10.4717 44.0505 10.1071C47.8511 9.54855 51.7191 9.52689 55.5402 10.0491C60.8642 10.7766 65.9928 12.5457 70.6331 15.2552C75.2735 17.9648 79.3347 21.5619 82.5849 25.841C84.9175 28.9121 86.7997 32.2913 88.1811 35.8758C89.083 38.2158 91.5421 39.6781 93.9676 39.0409Z" fill="currentFill"/>
-          </svg>
-          <span class="sr-only"><%= t('loading') %></span>
-      </div>`;
-    preview.innerHTML = "";
-    preview.appendChild(spinner);
-  }
-
-  toggleModal() {
-    const modalBackdrop = document.querySelector(".modal-backdrop");
-    const noshiModal = document.querySelector(".noshi-modal");
-    modalBackdrop.classList.toggle("hidden");
-    noshiModal.classList.toggle("hidden");
-  }
-
-  previewToImage() {
-    const preview = document.querySelector(".preview_paper");
-    this.togglePreviewClasses(preview);
-    this.absolutePositionText(preview);
-    // get form data
-    const formData = new FormData(document.querySelector("#new_noshi"));
-    window.htmlToImage
-      .toJpeg(preview, this.option(formData))
-      .then((dataUrl) => {
-        // Append image to preview area
-        const imageArea = document.querySelector("#noshi_download_preview");
-        const image = document.createElement("img");
-        image.src = dataUrl;
-        image.style.cssText = "margin: 2rem auto; width: auto; height: 400px;";
-        image.classList.add("rounded", "border", "border-slate-100");
-        imageArea.innerHTML = "";
-        imageArea.appendChild(image);
-        // Download button downloads new image
-        const link = document.querySelector(".noshi_download");
-        link.download = "noshi.png";
-        link.href = dataUrl;
-        this.togglePreviewClasses(preview);
-      })
-      .catch((error) => {
-        console.error("Oops, something went wrong!", error);
-      });
-  }
-
-  togglePreviewClasses(e) {
-    // Toggle certain classes for preview so they don't appear when printed
-    // find preview_paper
-    const classes = [
-      "rounded",
-      "rounded-t-none",
-      "border",
-      "border-slate-100",
-      "bg-slate-100",
-    ];
-    classes.forEach((classname) => {
-      e.classList.toggle(classname);
-    });
-  }
-
-  absolutePositionText(preview) {
-    // This will be reset when the modal is closed or page is reloaded, so no need to un-toggle
-    preview.querySelectorAll(".text_original").forEach((text) => {
-      // Find current left position of centered text element relative to .preview_area
-      const textPosition = text.getBoundingClientRect();
-      const previewPosition = preview.getBoundingClientRect();
-      const leftPosition = textPosition.left - previewPosition.left;
-      // Set absolute position of text element
-      text.style.position = "absolute";
-      text.style.left = `${leftPosition}px`;
-      // .preview_names .text_original needs to set bottom position based on padding-bottom of .names_container
-      // check is text element has class .preview_names
-      if (text.classList.contains("preview_names")) {
-        // find .names_container
-        const namesContainer = preview.querySelector(".names_container");
-        // find padding-bottom of .names_container
-        const paddingBottom = parseInt(
-          window.getComputedStyle(namesContainer).paddingBottom
-        );
-        // set bottom position of text element
-        text.style.bottom = `${paddingBottom}px`;
-      }
-    });
-  }
-
-  option(formData) {
-    const [width, height] = this.paperSize(formData);
-    const filter = (node) => {
-      const exclusionClasses = ["noshi_preview_display_info"];
-      return !exclusionClasses.some((classname) =>
-        node.classList?.contains(classname)
-      );
-    };
-    return {
-      filter: filter,
-      pixelRatio: 6,
-      style: {
-        minHeight: "100%",
-        maxWidth: "100%",
-        width: "100%",
-        height: "100%",
-        margin: "0",
-        padding: "0",
-      },
-    };
-  }
-
-  paperSize(formData) {
-    const paperSize = formData.get("noshi[paper_size]");
-    const isA4 = paperSize.includes("A4");
-    const isPortrait = paperSize.includes("縦");
-    return isA4
-      ? isPortrait
-        ? [2480, 3508]
-        : [2150, 3035]
-      : isPortrait
-      ? [3508, 2480]
-      : [3035, 2150];
+  setStatus(message, isError = false) {
+    this.statusTarget.textContent = message;
+    this.statusTarget.classList.toggle("is-error", isError);
   }
 }

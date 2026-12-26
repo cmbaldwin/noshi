@@ -8,7 +8,7 @@ gem "puma", ">= 5.0"
 gem "importmap-rails"
 gem "turbo-rails"
 gem "stimulus-rails"
-gem "tailwindcss-rails", "~> 2.7"
+gem "tailwindcss-rails", "~> 4.0"
 
 # Persistence + accounts layer (added for user registration, saved noshi, and
 # community background uploads). The core generator still works without these,

@@ -361,7 +361,7 @@ module Api
           },
           editor_url: "#{site_base_url}/noshis/new/3/%E7%94%B0%E4%B8%AD%2C%E9%88%B4%E6%9C%A8/%E5%BE%A1%E7%A5%9D",
           instructions: "Open editor_url in a browser to preview, fine-tune, and download the print-ready JPEG.",
-          download: "In the editor, press 作成 / Create to download the JPEG."
+          download: "In the editor, press ダウンロード / Download to download the JPEG."
         }
       end
     end

@@ -168,7 +168,7 @@ Normalizes inputs and returns a deep-link `editor_url`. Open that URL in a brows
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `omotegaki` | string | `""` | Gift-occasion label. Values from `/omotegaki`. |
-| `names` | string | `""` | Comma-separated recipient names, up to 5. |
+| `names` | string | `""` | Comma-separated names of the giver(s), up to 5. |
 | `paper_size` | string | `B5` | One of: `B5`, `A4`, `縦B5`, `縦A4`. |
 | `ntype` | integer | `1` | Design 1–21. Out-of-range values are clamped. |
 
@@ -185,7 +185,7 @@ Normalizes inputs and returns a deep-link `editor_url`. Open that URL in a brows
   },
   "editor_url": "https://noshi.moab.jp/noshis/new/3/%E7%94%B0%E4%B8%AD%2C%E9%88%B4%E6%9C%A8/%E5%BE%A1%E7%A5%9D",
   "instructions": "Open editor_url in a browser to preview, fine-tune, and download the print-ready JPEG. Rendering happens client-side; no account is required.",
-  "download": "In the editor, press 作成 / Create to download the JPEG."
+  "download": "In the editor, press ダウンロード / Download to download the JPEG."
 }
 ```
 
@@ -226,7 +226,7 @@ GET https://noshi.moab.jp/api/v1/noshi?omotegaki=御祝&names=田中,鈴木&pape
   "spec": { "omotegaki": "御祝", "names": ["田中", "鈴木"], "paper_size": "A4", "ntype": 3, "orientation": "landscape" },
   "editor_url": "https://noshi.moab.jp/noshis/new/3/田中,鈴木/御祝",
   "instructions": "Open editor_url in a browser...",
-  "download": "Press 作成 / Create to download the JPEG."
+  "download": "Press ダウンロード / Download to download the JPEG."
 }
 ```
 

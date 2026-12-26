@@ -14,8 +14,8 @@ module NoshiCatalog
   # are visual category separators, not selectable occasions.
   OMOTEGAKI = [
     "御祝", "┣━　結婚・出産", "寿", "祝御結婚", "入学内祝", "内祝", "御出産御祝",
-    "御霊前", "御仏前", "御供", "粗供養", "満中陰志",
-    "┣━　日頃のお礼", "志", "心ばかり", "おみやげ", "おめでとう", "ありがとう",
+    "┣━　弔事", "御霊前", "御仏前", "御供", "粗供養", "満中陰志", "志",
+    "┣━　日頃のお礼", "心ばかり", "おみやげ", "おめでとう", "ありがとう",
     "ビンゴ賞", "御挨拶", "寸志", "目録", "粗品", "粗酒", "献金", "奉献",
     "御新築祝", "上棟御祝", "御引越祝", "奉納", "謝礼", "御礼", "感謝", "薄謝", "祈必勝",
     "┣━　順位", "優勝", "準優勝", "一位", "二位", "三位", "四位", "五位", "六位",
@@ -33,6 +33,51 @@ module NoshiCatalog
     "一周年記念", "二周年記念", "三周年記念", "四周年記念", "五周年記念", "六周年記念",
     "七周年記念", "八周年記念", "九周年記念", "十周年記念"
   ].freeze
+
+  # What each built-in design's cord (水引) is, which decides when it is proper:
+  #   bow         蝶結び, can be retied: happy events that may happen again
+  #   cut         結び切り, cannot be undone: weddings, recovery, get-well
+  #   condolence  black, silver or yellow cords: funerals and memorials
+  #   line        赤棒, a plain red band: casual gifts
+  #   blank       no artwork
+  DESIGN_KINDS = {
+    1 => "bow", 2 => "cut", 3 => "condolence", 4 => "bow", 5 => "condolence",
+    6 => "condolence", 7 => "line", 8 => "line", 9 => "bow", 10 => "cut",
+    11 => "blank", 12 => "bow", 13 => "bow", 14 => "cut", 15 => "bow",
+    16 => "bow", 17 => "bow", 18 => "bow", 19 => "cut", 20 => "condolence",
+    21 => "condolence"
+  }.freeze
+
+  # 御中元 is already part of this artwork, so no occasion is drawn over it.
+  PREPRINTED_DESIGNS = [16, 17].freeze
+
+  CONDOLENCE_OCCASIONS = %w[御霊前 御仏前 御供 粗供養 満中陰志 志].freeze
+  CUT_OCCASIONS = %w[寿 祝御結婚 快気祝 快気内祝 御見舞 御見舞い御礼
+                     御帯料 御帯地料 小袖料 御袴料 御袴地料].freeze
+  # Used with either cord depending on the event, so we don't suggest one.
+  NEUTRAL_OCCASIONS = %w[献金 奉献 奉納 目録 御車代 御車料 初穂料 玉串料].freeze
+
+  # The usual cord for each occasion, e.g. { "寿" => "cut" }.
+  def occasion_kinds
+    (occasions - NEUTRAL_OCCASIONS).index_with do |label|
+      if CONDOLENCE_OCCASIONS.include?(label) then "condolence"
+      elsif CUT_OCCASIONS.include?(label) then "cut"
+      else "bow"
+      end
+    end
+  end
+
+  # [["結婚・出産", ["寿", ...]], ...]. Labels before the first separator have a
+  # nil heading.
+  def occasion_groups
+    OMOTEGAKI.each_with_object([[nil, []]]) do |label, groups|
+      if label.start_with?("┣")
+        groups << [label.delete_prefix("┣━").strip.delete("　"), []]
+      else
+        groups.last.last << label
+      end
+    end
+  end
 
   # Just the selectable occasions (separators removed).
   def occasions

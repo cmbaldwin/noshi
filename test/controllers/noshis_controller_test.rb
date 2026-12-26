@@ -66,9 +66,19 @@ class NoshisControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "GET /noshis/new with URL params renders the form" do
-    get URI::DEFAULT_PARSER.escape("/noshis/new/1/foo,bar/御祝")
+    get URI::DEFAULT_PARSER.escape("/noshis/new/3/foo,bar/御礼")
     assert_response :success
     assert_select "form#new_noshi"
+    assert_select "#noshi_omotegaki[value='御礼']"
+    assert_select "#noshi_name_1[value='bar']"
+    assert_select "#list-noshi-2 input[checked]"
+  end
+
+  test "the language link keeps the current page" do
+    get "/en/backgrounds?sort=new"
+    assert_select "a.locale-link[href='/ja/backgrounds?sort=new']"
+    get "/"
+    assert_select "a.locale-link[href='/en']"
   end
 
   test "GET /up returns ok health status" do

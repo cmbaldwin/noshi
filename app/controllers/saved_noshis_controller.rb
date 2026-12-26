@@ -6,6 +6,7 @@ class SavedNoshisController < ApplicationController
 
   def index
     @saved_noshis = current_user.saved_noshis.with_attached_rendered_image.order(created_at: :desc)
+    @community_backgrounds = Background.approved.with_attached_image.top_rated
   end
 
   def create

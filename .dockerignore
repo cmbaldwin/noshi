@@ -43,3 +43,6 @@ yarn-error.log
 # Plan / docs that don't belong in the image
 KAMAL_DEPLOY_PLAN.md
 session-history/
+
+# Source font, only used by script/build_fonts.py
+vendor/fonts

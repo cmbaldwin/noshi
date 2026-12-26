@@ -108,7 +108,7 @@ Agent → compose_noshi({ omotegaki: "御祝", names: ["田中", "鈴木"], pape
     "spec": { "omotegaki": "御祝", "names": ["田中", "鈴木"], "paper_size": "A4", "ntype": 3, "orientation": "landscape" },
     "editor_url": "https://noshi.moab.jp/noshis/new/3/田中,鈴木/御祝",
     "instructions": "Open editor_url in a browser to preview, fine-tune, and download the print-ready JPEG.",
-    "download": "In the editor, press 作成 / Create to download the JPEG."
+    "download": "In the editor, press ダウンロード / Download to download the JPEG."
   }
 
 Agent → Share editor_url with user

@@ -69,12 +69,37 @@ class SavedNoshisControllerTest < ActionDispatch::IntegrationTest
   test "cannot open another user's saved noshi in the editor" do
     owner = create_user
     other = create_user
-    saved = owner.saved_noshis.create!(title: "Private", settings: { omotegaki: "御祝" })
+    saved = owner.saved_noshis.create!(title: "Private", settings: { omotegaki: "秘密の祝" })
 
     sign_in_as(other)
     get root_path(saved: saved.id)
     assert_response :success
-    # Settings JSON is only injected for the owner.
-    assert_no_match "saved_noshi_settings", @response.body
+    assert_no_match "秘密の祝", @response.body
+  end
+
+  test "opening a saved noshi fills in the editor" do
+    user = create_user
+    saved = user.saved_noshis.create!(title: "Mine", settings: {
+      ntype: "3", paper_size: "A4", omotegaki: "御仏前", names: ["田中", "鈴木"], omotegaki_size: 120, names_y: 700
+    })
+    sign_in_as(user)
+
+    get root_path(saved: saved.id)
+    assert_select "#noshi_omotegaki[value='御仏前']"
+    assert_select "#noshi_name_1[value='鈴木']"
+    assert_select "#list-noshi-2 input[checked]"
+    assert_select "input[name='noshi[paper_size]'][value='A4'][checked]"
+    assert_select "#noshi_names_y[value='700']:not([data-auto])"
+    assert_select "#noshi_omotegaki_y[data-auto]"
+  end
+
+  test "the list draws each saved noshi from its settings" do
+    user = create_user
+    user.saved_noshis.create!(title: "Mine", settings: { ntype: "2", omotegaki: "寿", names: ["田中"] })
+    sign_in_as(user)
+
+    get saved_noshis_path
+    state = JSON.parse(css_select("canvas[data-controller='noshi-thumb']").first["data-noshi-thumb-state-value"])
+    assert_equal ["寿", ["田中"]], state.values_at("omotegaki", "names")
   end
 end

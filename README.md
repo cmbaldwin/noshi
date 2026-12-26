@@ -8,20 +8,21 @@ A bilingual Japanese/English web app for generating *noshi* (熨斗) — the dec
 
 ## What it does
 
-1. Choose a gift type (*omotegaki*) — e.g. 御祝、御礼、内祝
-2. Enter recipient name(s)
-3. Pick a visual style and paper size (A4/B5, portrait/landscape)
-4. Preview live, then download a print-ready JPEG
+1. Choose the occasion (*omotegaki*) — e.g. 御祝、御礼、内祝. A suitable cord is picked for you
+2. Enter the giver's name(s)
+3. Pick a design and paper size (A4/B5, landscape, or portrait with three strips)
+4. Drag the text if you like, then download a 300 dpi JPEG or print it
 
-No account needed. Nothing is saved. The noshi is generated entirely in your browser.
+No account needed; the noshi is made entirely in your browser. Signing in lets
+you save noshi and share designs.
 
 ---
 
 ## Tech
 
-- **Ruby 4.0 / Rails 8** — thin server, no database
-- **Stimulus + Turbo** — live preview via canvas/DOM manipulation
-- **Tailwind CSS** — styling
+- **Ruby 4.0 / Rails 8** — thin server, SQLite for optional accounts
+- **Stimulus + Turbo** — live preview and export on a canvas
+- **Tailwind CSS 4** — styling
 - **Importmap** — no Node.js, no bundler
 - **Kamal 2** — deployed to a VPS via Docker
 
@@ -35,7 +36,7 @@ bin/dev     # start local server (https://noshi.localhost)
 bin/rails test
 ```
 
-Requires Ruby 4.0.0. No database setup needed.
+Requires Ruby 4.0.
 
 ---
 

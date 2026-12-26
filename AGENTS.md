@@ -32,7 +32,7 @@ in the browser. On top of that there is now an optional accounts layer:
 |---|---|
 | Language | Ruby 4.0.0 (`.ruby-version`) |
 | Framework | Rails 8.0 |
-| Frontend | Importmap + Stimulus + Turbo + Tailwind v2 (no Node/Webpack) |
+| Frontend | Importmap + Stimulus + Turbo + Tailwind v4 (no Node/Webpack) |
 | Assets | Propshaft (not Sprockets) |
 | Server | Puma + Thruster (static asset serving/compression in prod) |
 | Deployment | Kamal 2, Docker, private registry `escalante.tailabd61f.ts.net:5555` (`moab/noshi`, Tailscale-only, HTTP) |
@@ -83,14 +83,15 @@ live in `.kamal/secrets` and are listed under `env.secret` in `config/deploy.yml
 
 `app/models/noshi.rb` — a plain Ruby object with `ActiveModel::Model`:
 
-```ruby
-class Noshi
-  include ActiveModel::Model
-  attr_accessor :ntype, :omotegaki, :names, :paper_size,
-                :font_size, :omotegaki_size,
-                :omotegaki_margin_top, :names_margin_top, :names_margin_bottom
-end
-```
+- `Noshi.from(hash)` turns link params or saved settings into a safe object:
+  unknown keys dropped, numbers clamped, names capped at 5.
+- `ntype` is 1-based and matches `noshi<n>.jpg`; community designs start at 22.
+- `omotegaki_y` / `names_y` are thousandths of the paper height; `nil` = automatic.
+
+`app/models/noshi_catalog.rb` holds the occasions, each design's knot
+(`DESIGN_KINDS`) and the usual knot for each occasion (`occasion_kinds`).
+**Adding a design or occasion means updating it there**, plus
+`editor.occasion_groups` in both locale files for a new group.
 
 Never persisted. All rendering is client-side.
 
@@ -100,7 +101,7 @@ Never persisted. All rendering is client-side.
 
 ```
 GET  /           → noshis#index   (main generator page)
-GET  /noshis/new → noshis#new     (with optional params: /ntype/:names/:omotegaki)
+GET  /noshis/new → noshis#new     (same page, filled in from /:ntype/:names/:omotegaki)
 POST /noshis     → noshis#create  (returns 204, no-op — form is client-side only)
 GET  /about      → noshis#about
 GET  /up         → rails/health#show
@@ -112,20 +113,33 @@ All routes are scoped under `(/:locale)` supporting `ja` (default) and `en`.
 
 ## Frontend architecture
 
-The entire noshi preview is rendered in the browser via **`app/javascript/controllers/noshi_controller.js`** (Stimulus). Key libraries loaded via importmap:
+Everything is drawn in the browser on a `<canvas>`:
 
-- `html-to-image` — converts the DOM preview to a downloadable JPEG
-- `@hotwired/turbo` and `@hotwired/stimulus`
+- `app/javascript/noshi_canvas.js` — layout and drawing. The preview, download,
+  print sheet and saved-noshi thumbnails all use `render()`, so they match.
+  `toJPEG()` always exports 300 dpi (B5 3035×2150, A4 3508×2480).
+- `app/javascript/controllers/noshi_controller.js` — the editor. The form in
+  `app/views/noshis/_form.html.erb` is the only state.
+- `app/javascript/controllers/noshi_thumb_controller.js` — thumbnails on 保存した熨斗.
 
-The `noshi_preview.js` handles live canvas rendering as the user types. The form at `app/views/noshis/_form.html.erb` drives all input.
+User text is only ever drawn on the canvas or set as a form value. Never insert
+it with `innerHTML`: links carry names, so that would be an injection hole.
+
+**Styles:** `app/assets/tailwind/application.css` (theme colours at the top).
+Tailwind 4 needs no config file.
+
+**Fonts:** the mincho used on the noshi is split into `noshi-mincho-*.woff2` so
+visitors only download the characters they use. `noshi-vertical.woff2` holds the
+vertical forms of ー、（）etc. Rebuild with `script/build_fonts.py` (instructions
+at the top); it writes `app/assets/tailwind/fonts.css`. See
+`app/assets/fonts/README.md` for the licence.
 
 **Bootstrap gotcha (do not reintroduce):** `app/javascript/application.js` must NOT
 bootstrap the preview from a `turbo:load` listener alone. Because the app loads
 as a deferred importmap module, in production Turbo often finishes starting
 *after* the document has loaded and never dispatches the initial `turbo:load` —
-which previously left the site with no working JavaScript. `application.js` now
-also runs setup on `DOMContentLoaded`/immediately and keeps `turbo:load` only for
-subsequent Turbo visits. The smoke test guards this by rendering the page with
+which previously left the site with no working JavaScript. The Stimulus
+controllers' `connect()` does the setup, which does not depend on `turbo:load`. The smoke test guards this by rendering the page with
 `turbo:load` suppressed.
 
 Noshi background images are in `app/assets/images/noshi/` (full-size) and `app/assets/images/noshi/thumbs/` (thumbnails).
@@ -184,16 +198,15 @@ bin/rails test:smoke      # Browser JS smoke test (preview, buttons, download)
 bin/rails prebuild        # Both of the above — the pre-deploy gate
 ```
 
-Ruby tests live in `test/controllers/noshis_controller_test.rb` and
-`test/models/noshi_test.rb`. They only assert on server-rendered HTML and **never
+Ruby tests only assert on server-rendered HTML and **never
 execute JavaScript**, so they cannot catch "the JS doesn't run" regressions.
 
 Because the entire noshi UI (live preview, design/format switching, text
 positioning, and the JPEG download) is client-side, there is a browser smoke
 test at `test/javascript/smoke.test.mjs` driven by Playwright (headless Chromium).
-It loads the page and verifies the preview renders, the buttons work, and the
-download button produces an image — including a regression guard for the
-`turbo:load` bootstrap bug (see "Frontend architecture" below).
+It checks the preview, controls, dragging, printing, exact download size and that
+markup in links stays text, and includes a regression guard for the
+`turbo:load` bootstrap bug (see "Frontend architecture" above).
 
 First-time setup for the JS smoke test:
 
@@ -204,7 +217,8 @@ npm run smoke:install  # downloads the headless Chromium browser
 
 `bin/rails test:smoke` boots a throwaway server on a free port and runs the smoke
 test against it. Set `SMOKE_BASE_URL=https://noshi.moab.jp` to smoke-test an
-already-running (e.g. deployed) site instead.
+already-running (e.g. deployed) site instead. `SMOKE_BROWSER=webkit` (or
+`firefox`) runs it in another engine after `npx playwright install webkit`.
 
 The Kamal **`pre-build` hook** (`.kamal/hooks/pre-build`) runs `bin/rails prebuild`
 before every image build, so a broken preview/download aborts the deploy. The
