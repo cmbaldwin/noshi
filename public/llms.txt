@@ -56,7 +56,7 @@ GET https://noshi.moab.jp/api/v1/noshi?omotegaki=御祝&names=田中,鈴木&pape
     "spec": { "omotegaki": "御祝", "names": ["田中","鈴木"], "paper_size": "A4", "ntype": 3, "orientation": "landscape" },
     "editor_url": "https://noshi.moab.jp/noshis/new/3/田中,鈴木/御祝",
     "instructions": "Open editor_url in a browser to preview, fine-tune, and download the print-ready JPEG.",
-    "download": "In the editor, press 作成 / Create to download the JPEG."
+    "download": "In the editor, press ダウンロード / Download to download the JPEG."
   }
 ```
 
@@ -134,6 +134,6 @@ Example: `https://noshi.moab.jp/noshis/new/1/田中/御祝`
 - Rails 8 / Ruby 4.0, SQLite, ActiveStorage. Google OAuth for accounts; Stripe
   for the optional paid plan.
 - Frontend: Importmap + Stimulus; the preview and JPEG export render client-side
-  (html-to-image). Bilingual via Rails i18n (Japanese default, English).
+  (canvas, 300 dpi). Bilingual via Rails i18n (Japanese default, English).
 - The noshi *image* is produced in the browser — the API returns a link to the
   editor rather than a server-rendered image.

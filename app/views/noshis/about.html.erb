@@ -1,8 +1,13 @@
-<div class="container">
-    <h1 class="p-4 text-lg lg:text-xl grow"><%= t('about_header').html_safe %></h1>
-    <div class="p-4">
-      <%= t('about_text').html_safe %>
-    </div>
+<% content_for :title, t('about_header') %>
+<article class="page">
+  <h1><%= t('about_header') %></h1>
+  <div class="knots">
+    <% { 1 => "bow", 2 => "cut", 3 => "condolence" }.each do |number, kind| %>
+      <div>
+        <%= image_tag "noshi/thumbs/noshi#{number}-thumb.jpg", alt: t("editor.kinds.#{kind}.name") %>
+        <p><%= t("editor.kinds.#{kind}.hint") %></p>
+      </div>
+    <% end %>
   </div>
-</div>
-
+  <div class="prose page-narrow"><%= t('about_text').html_safe %></div>
+</article>

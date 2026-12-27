@@ -132,7 +132,7 @@ function mockFetch(url) {
           : "https://noshi.moab.jp",
       instructions:
         "Open editor_url in a browser to preview, fine-tune, and download the print-ready JPEG.",
-      download: "In the editor, press 作成 / Create to download the JPEG.",
+      download: "In the editor, press ダウンロード / Download to download the JPEG.",
     });
   }
 

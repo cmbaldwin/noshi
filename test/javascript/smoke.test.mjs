@@ -11,9 +11,14 @@
 //   BASE_URL=http://127.0.0.1:3001 node test/javascript/smoke.test.mjs
 // (the `test:smoke` / `prebuild` rake tasks boot a server and set BASE_URL.)
 
-import { chromium } from "playwright";
+import { readFile } from "node:fs/promises";
+import * as playwright from "playwright";
 
 const BASE_URL = process.env.BASE_URL || process.argv[2] || "http://127.0.0.1:3001";
+
+// SMOKE_BROWSER=webkit or firefox runs the same checks in another engine
+// (install it first with `npx playwright install webkit`).
+const ENGINE = playwright[process.env.SMOKE_BROWSER || "chromium"];
 
 let failures = 0;
 const results = [];
@@ -49,143 +54,211 @@ async function newPage(browser, { suppressTurboLoad = false } = {}) {
   return page;
 }
 
+async function open(browser, path = "/", options = {}) {
+  const page = await newPage(browser, options);
+  await page.goto(`${BASE_URL}${path}`, { waitUntil: "load", timeout: 30000 });
+  await drawn(page);
+  return page;
+}
+
+// Runs a change and waits until the canvas has been redrawn for it.
+async function drawn(page, change) {
+  const canvas = page.locator("[data-noshi-target=canvas]");
+  const before = change ? await canvas.getAttribute("data-drawn") : null;
+  if (change) await change();
+  await page.waitForFunction(
+    (old) => {
+      const now = document.querySelector("[data-noshi-target=canvas]")?.dataset.drawn;
+      return now && now !== old;
+    },
+    before,
+    { timeout: 10000 }
+  );
+}
+
+const canvasData = (page) =>
+  page.locator("[data-noshi-target=canvas]").evaluate((c) => c.toDataURL());
+const design = (page) =>
+  page.locator("input[name='noshi[ntype]']:checked").evaluate((i) => ({ number: i.value, kind: i.dataset.kind }));
+const settings = (page) =>
+  page.evaluate(() => {
+    const form = document.querySelector("#new_noshi");
+    return window.Stimulus.getControllerForElementAndIdentifier(form, "noshi").settings;
+  });
+
+async function downloadJPEG(page) {
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 20000 }),
+    page.click("#download_noshi"),
+  ]);
+  const bytes = await readFile(await download.path());
+  // Walk the JPEG segments to the frame header for the real pixel size.
+  let i = 2;
+  while (!(bytes[i + 1] >= 0xc0 && bytes[i + 1] <= 0xc2)) i += 2 + bytes.readUInt16BE(i + 2);
+  return {
+    name: download.suggestedFilename(),
+    height: bytes.readUInt16BE(i + 5),
+    width: bytes.readUInt16BE(i + 7),
+    dpi: bytes.toString("latin1", 6, 10) === "JFIF" && bytes[13] === 1 ? bytes.readUInt16BE(14) : null,
+  };
+}
+
+const TESTS = {
+  async "loads"(browser) {
+    const page = await open(browser);
+    check("preview draws on initial load", true);
+    const ink = await page.locator("[data-noshi-target=canvas]").evaluate((canvas) => {
+      const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+      let dark = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] + data[i + 1] + data[i + 2] < 150) dark++;
+      return dark;
+    });
+    check("preview contains the text", ink > 200, `${ink} dark pixels`);
+    return page;
+  },
+
+  // The original production bug: Turbo never delivers the first turbo:load.
+  async "loads without turbo:load"(browser) {
+    const page = await open(browser, "/", { suppressTurboLoad: true });
+    check("preview draws without relying on turbo:load (prod regression)", true);
+    return page;
+  },
+
+  async "text and paper controls"(browser) {
+    const page = await open(browser);
+    let before = await canvasData(page);
+    await drawn(page, () => page.click('[data-occasion="御礼"]'));
+    check("occasion button fills in the occasion", (await page.inputValue("#noshi_omotegaki")) === "御礼");
+    check("occasion button changes the preview", (await canvasData(page)) !== before);
+
+    before = await canvasData(page);
+    await drawn(page, () => page.fill("#noshi_name_0", "山田太郎"));
+    check("name changes the preview", (await canvasData(page)) !== before);
+    await page.click("[data-action='noshi#addName']");
+    check("add name reveals another field", await page.isVisible("#noshi_name_1"));
+
+    await drawn(page, () => page.selectOption("#omotegaki_list", "還暦御祝"));
+    check("occasion list fills in the occasion", (await page.inputValue("#noshi_omotegaki")) === "還暦御祝");
+
+    await drawn(page, () => page.check('input[value="縦A4"]', { force: true }));
+    const portrait = await page.locator("[data-noshi-target=canvas]").evaluate((c) => c.height > c.width);
+    check("portrait paper gives a portrait preview and design", portrait && Number((await design(page)).number) >= 15);
+    return page;
+  },
+
+  async "cord follows the occasion"(browser) {
+    const page = await open(browser);
+    await drawn(page, () => page.click('[data-occasion="寿"]'));
+    check("a wedding gets a fixed knot", (await design(page)).kind === "cut");
+    await drawn(page, () => page.click('[data-occasion="御霊前"]'));
+    check("condolences get a condolence cord", (await design(page)).kind === "condolence");
+
+    await drawn(page, () => page.check("#list-noshi-0 input", { force: true }));
+    const note = page.locator("[data-noshi-target=mismatch]");
+    check("a chosen design is kept, with a note", (await design(page)).number === "1" && (await note.isVisible()));
+    await drawn(page, () => page.click("[data-action='noshi#switchDesign']"));
+    check("the note's button fixes the mismatch", (await design(page)).kind === "condolence" && !(await note.isVisible()));
+    return page;
+  },
+
+  async "moving text"(browser) {
+    const page = await open(browser);
+    check("positions start automatic", (await settings(page)).names_y === null);
+    const handle = page.locator("[data-block=names]");
+    const box = await handle.boundingBox();
+    await drawn(page, async () => {
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 30, { steps: 4 });
+      await page.mouse.up();
+    });
+    await page.waitForTimeout(100);
+    const moved = (await handle.boundingBox()).y - box.y;
+    check("dragging moves the names", Math.abs(moved - 30) < 3, `moved ${moved}px`);
+    const y = (await settings(page)).names_y;
+    await drawn(page, () => handle.press("ArrowUp"));
+    check("arrow keys nudge the names", (await settings(page)).names_y === y - 5);
+    return page;
+  },
+
+  async "deep link"(browser) {
+    const page = await open(browser, `/noshis/new/3/${encodeURIComponent("田中,鈴木")}/${encodeURIComponent("御仏前")}`);
+    const now = await settings(page);
+    check("link opens the design it names", now.ntype === "3");
+    check(
+      "link fills in the occasion and names",
+      now.omotegaki === "御仏前" && now.names[0] === "田中" && now.names[1] === "鈴木"
+    );
+    return page;
+  },
+
+  // Text from a link must stay text. It used to be inserted as HTML.
+  async "markup in a deep link"(browser) {
+    const markup = `<img src=x onerror="document['title']='INJECTED'">`;
+    const page = await open(browser, `/noshis/new/${[1, "<b>name</b>", markup].map(encodeURIComponent).join("/")}`);
+    await drawn(page, () => page.fill("#noshi_name_0", markup));
+    await page.waitForTimeout(300);
+    check("deep-link markup never executes", (await page.title()) !== "INJECTED");
+    check("deep-link markup adds no elements", (await page.locator("[onerror], main b").count()) === 0);
+    return page;
+  },
+
+  async "download"(browser) {
+    const page = await open(browser);
+    const b5 = await downloadJPEG(page);
+    check("B5 download is 3035×2150", b5.width === 3035 && b5.height === 2150, JSON.stringify(b5));
+    check("download is a .jpg marked 300 dpi", b5.name.endsWith(".jpg") && b5.dpi === 300, JSON.stringify(b5));
+    return page;
+  },
+
+  async "download on a phone"(browser) {
+    const page = await newPage(browser);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${BASE_URL}/en`, { waitUntil: "load", timeout: 30000 });
+    await drawn(page);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    check("no sideways scrolling on a phone", overflow <= 0, `${overflow}px`);
+    check("menu starts closed", !(await page.isVisible("#site-nav")));
+    await page.click(".menu-button");
+    check("menu button opens the menu", await page.isVisible("#site-nav"));
+    await page.keyboard.press("Escape");
+
+    await drawn(page, () => page.check('input[value="縦A4"]', { force: true }));
+    const a4 = await downloadJPEG(page);
+    check("phone gets the same full-size A4 file", a4.width === 2480 && a4.height === 3508, JSON.stringify(a4));
+    return page;
+  },
+
+  async "print"(browser) {
+    const page = await open(browser);
+    await page.evaluate(() => (window.print = () => (window.printed = true)));
+    await page.click("#print_noshi");
+    await page.waitForFunction(() => window.printed, null, { timeout: 15000 });
+    await page.emulateMedia({ media: "print" });
+    const visible = await page.isVisible(".print-sheet img");
+    check("printing shows only the finished sheet", visible && !(await page.isVisible("main")));
+    return page;
+  },
+};
+
 async function run() {
-  const browser = await chromium.launch();
+  const browser = await ENGINE.launch();
   try {
-    // --- 1. Preview renders on a normal load -----------------------------
-    {
-      const page = await newPage(browser);
-      await page.goto(`${BASE_URL}/`, { waitUntil: "load", timeout: 30000 });
-      const rendered = await page
-        .waitForSelector(".preview_paper", { timeout: 10000 })
-        .then(() => true)
-        .catch(() => false);
-      check("preview renders on initial load", rendered);
-      check(
-        "no uncaught page errors on load",
-        page._pageErrors.length === 0,
-        page._pageErrors.join(" | ")
-      );
-      await page.context().close();
-    }
-
-    // --- 2. Preview renders even when `turbo:load` never fires ------------
-    //     (the actual production regression this test was written for)
-    {
-      const page = await newPage(browser, { suppressTurboLoad: true });
-      await page.goto(`${BASE_URL}/`, { waitUntil: "load", timeout: 30000 });
-      const rendered = await page
-        .waitForSelector(".preview_paper", { timeout: 10000 })
-        .then(() => true)
-        .catch(() => false);
-      check(
-        "preview renders without relying on turbo:load (prod regression)",
-        rendered
-      );
-      await page.context().close();
-    }
-
-    // --- 3. Button / control functionality -------------------------------
-    {
-      const page = await newPage(browser);
-      await page.goto(`${BASE_URL}/`, { waitUntil: "load", timeout: 30000 });
-      await page.waitForSelector(".preview_paper", { timeout: 10000 });
-
-      // Omotegaki quick-pick button writes into the preview.
-      await page.click(".omotegaki_btn >> nth=0");
-      await page.waitForTimeout(150);
-      const omoText = (
-        (await page.textContent(".preview_omotegaki_span")) || ""
-      ).trim();
-      check(
-        "omotegaki button updates the preview text",
-        omoText.length > 0 && omoText === (await page.inputValue("#noshi_omotegaki")),
-        `preview=${JSON.stringify(omoText)}`
-      );
-
-      // Name input flows into the preview.
-      await page.fill(".name_input >> nth=0", "山田太郎");
-      await page.waitForTimeout(150);
-      const nameShown = await page
-        .locator(".preview_name", { hasText: "山田太郎" })
-        .count();
-      check("name input renders into the preview", nameShown > 0);
-
-      // Switching paper format re-renders the preview without errors.
-      await page.check('input.format_select[value="A4"]');
-      await page.waitForTimeout(150);
-      const stillThere = await page.locator(".preview_paper").count();
-      check("format switch keeps a rendered preview", stillThere === 1);
-
-      // Position nudge buttons don't throw.
-      await page.check('input.format_select[value="B5"]');
-      await page.waitForTimeout(100);
-      await page.click(".omotegaki-up");
-      await page.click(".names-down");
-      await page.waitForTimeout(100);
-      check(
-        "position nudge buttons run without errors",
-        page._pageErrors.length === 0,
-        page._pageErrors.join(" | ")
-      );
-
-      // Nav (Stimulus) toggle flips the mobile menu's hidden state. The
-      // hamburger is only shown at mobile widths (lg:hidden), so shrink first.
-      await page.setViewportSize({ width: 375, height: 800 });
-      const navTarget = page.locator('[data-nav-target="mobileNav"]');
-      const beforeHidden = await navTarget.evaluate((el) =>
-        el.classList.contains("hidden")
-      );
-      await page.click('[data-action="nav#toggle"]');
-      await page.waitForTimeout(100);
-      const afterHidden = await navTarget.evaluate((el) =>
-        el.classList.contains("hidden")
-      );
-      check("nav toggle (Stimulus) flips menu visibility", beforeHidden !== afterHidden);
-
-      await page.context().close();
-    }
-
-    // --- 4. Download button produces a downloadable image ----------------
-    {
-      const page = await newPage(browser);
-      await page.goto(`${BASE_URL}/`, { waitUntil: "load", timeout: 30000 });
-      await page.waitForSelector(".preview_paper", { timeout: 10000 });
-
-      // Click "Create" — opens the modal and renders the preview to a JPEG,
-      // wiring the result into the .noshi_download link's href.
-      await page.click("#create_now");
-
-      const modalShown = await page
-        .waitForSelector(".noshi-modal:not(.hidden)", { timeout: 8000 })
-        .then(() => true)
-        .catch(() => false);
-      check("create button opens the download modal", modalShown);
-
-      // html-to-image runs asynchronously; wait for the link to receive a
-      // data: URL (this also confirms window.htmlToImage loaded from the CDN).
-      const hrefOk = await page
-        .waitForFunction(
-          () => {
-            const a = document.querySelector(".noshi_download");
-            return a && a.getAttribute("href") && a.getAttribute("href").startsWith("data:image");
-          },
-          { timeout: 20000 }
-        )
-        .then(() => true)
-        .catch(() => false);
-      check("download link receives a generated image (data: URL)", hrefOk);
-
-      const imgShown = await page.locator("#noshi_download_preview img").count();
-      check("generated image preview is shown in the modal", imgShown > 0);
-
-      check(
-        "no uncaught page errors during download",
-        page._pageErrors.length === 0,
-        page._pageErrors.join(" | ")
-      );
-
-      await page.context().close();
+    const runTest = async ([name, test]) => {
+      try {
+        const page = await test(browser);
+        check(`no page errors: ${name}`, page._pageErrors.length === 0, page._pageErrors.join(" | "));
+        await page.context().close();
+      } catch (error) {
+        check(name, false, error.message.split("\n")[0]);
+      }
+    };
+    const tests = Object.entries(TESTS);
+    if (ENGINE.name() === "firefox") {
+      // Playwright's Firefox mixes up mouse events between parallel pages.
+      for (const test of tests) await runTest(test);
+    } else {
+      await Promise.all(tests.map(runTest));
     }
   } finally {
     await browser.close();

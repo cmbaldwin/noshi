@@ -5,6 +5,7 @@ class SavedNoshiTest < ActiveSupport::TestCase
     raw = {
       "paper_size" => "A4", "ntype" => "3", "omotegaki" => "御祝",
       "omotegaki_size" => "120", "font_size" => "100", "background_id" => "42",
+      "omotegaki_y" => 120, "names_y" => nil,
       "names" => %w[a b c d e f g], "evil" => "drop tables"
     }
     settings = SavedNoshi.sanitized_settings(raw)
