@@ -44,8 +44,9 @@ class SavedNoshisController < ApplicationController
   end
 
   # Hard cap on the client-rendered image we persist for paid users, so a
-  # malicious client can't exhaust memory or disk with a giant data URL.
-  MAX_RENDERED_IMAGE_BYTES = 5.megabytes
+  # malicious client can't exhaust memory or disk with a giant data URL. Renders
+  # are full 300 dpi pages, so a photo background can legitimately be large.
+  MAX_RENDERED_IMAGE_BYTES = 20.megabytes
 
   # Decode a "data:image/jpeg;base64,..." URL produced by the client and attach
   # it. Silently no-ops on anything that isn't a base64 image data URL, or

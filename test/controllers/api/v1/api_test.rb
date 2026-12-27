@@ -37,7 +37,8 @@ class Api::V1::ApiTest < ActionDispatch::IntegrationTest
     assert_equal "Community", json["community"].first["title"]
   end
 
-  test "backgrounds endpoint lists only approved uploads" do    user = User.create!(provider: "google_oauth2", uid: "api2", email: "api2@x.com")
+  test "backgrounds endpoint lists only approved uploads" do
+    user = User.create!(provider: "google_oauth2", uid: "api2", email: "api2@x.com")
     %w[approved pending].each do |status|
       bg = user.backgrounds.build(title: "BG-#{status}", orientation: "landscape", status: status)
       bg.image.attach(io: File.open(Rails.root.join("test/fixtures/files/sample.png")),

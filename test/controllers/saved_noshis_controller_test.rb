@@ -56,7 +56,7 @@ class SavedNoshisControllerTest < ActionDispatch::IntegrationTest
     assert_difference -> { user.saved_noshis.count }, 1 do
       post saved_noshis_path, params: {
         settings: { omotegaki: "御祝" },
-        rendered_image: "data:image/jpeg;base64,#{"A" * 8.megabytes}"
+        rendered_image: "data:image/jpeg;base64,#{"A" * 28.megabytes}"
       }, as: :json
     end
     assert_response :created
@@ -94,7 +94,8 @@ class SavedNoshisControllerTest < ActionDispatch::IntegrationTest
     assert_match I18n.t("saved_noshi.missing_background"), @response.body
   end
 
-  test "cannot open another user's saved noshi in the editor" do    owner = create_user
+  test "cannot open another user's saved noshi in the editor" do
+    owner = create_user
     other = create_user
     saved = owner.saved_noshis.create!(title: "Private", settings: { omotegaki: "秘密の祝" })
 
